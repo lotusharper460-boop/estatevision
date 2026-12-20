@@ -1,5 +1,6 @@
 "use server";
 
+import { requireUser } from "@/lib/firebase/admin";
 import { withGeminiFailover } from "@/lib/gemini/client";
 
 export interface AnalyzeFrameResult {
@@ -14,10 +15,20 @@ export interface AnalyzeFrameResult {
  * page's polling loop — not the full-video pipeline in start-processing.ts.
  */
 export async function analyzeFrame(input: {
+  idToken: string;
   image: string; // data URL: "data:image/jpeg;base64,...."
   cameraName: string;
 }): Promise<AnalyzeFrameResult> {
   try {
+    // Demo mode must never call the paid API without a real session.
+    if (process.env.NEXT_PUBLIC_USE_MOCKS === "true") {
+      return { ok: true, text: "Demo feed: scene looks normal." };
+    }
+    await requireUser(input.idToken);
+    if (typeof input.image !== "string" || input.image.length > 4_000_000 ||
+        typeof input.cameraName !== "string" || input.cameraName.length > 100) {
+      return { ok: false, message: "Invalid frame or camera name." };
+    }
     const match = /^data:(image\/\w+);base64,(.+)$/.exec(input.image);
     if (!match) {
       return { ok: false, message: "Invalid image format." };
