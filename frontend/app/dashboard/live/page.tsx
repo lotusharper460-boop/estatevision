@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { Download, Play, Square, ActivityIcon, AlertTriangleIcon, CameraIcon, Terminal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { analyzeFrame } from "@/app/actions/analyze-frame";
+import { getIdToken } from "@/lib/firebase/client";
 
 const CAMERAS = [
   { id: "cam-01", name: "CAM_01: North Gate", src: "/cctv-feed.mp4" },
@@ -73,7 +74,8 @@ export default function LiveOperationsPage() {
 
     isAnalyzingRef.current = true;
     try {
-      const result = await analyzeFrame({ image: frame, cameraName: activeCam.name });
+      const idToken = (await getIdToken()) ?? "";
+      const result = await analyzeFrame({ idToken, image: frame, cameraName: activeCam.name });
 
       // Detection may have been stopped while this request was in flight —
       // drop the result instead of overwriting the "paused" state.

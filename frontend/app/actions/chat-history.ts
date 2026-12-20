@@ -1,7 +1,6 @@
 "use server";
 
-import { getFirestore } from "firebase-admin/firestore";
-import { requireUser } from "@/lib/firebase/admin";
+import { getAdminDb, requireUser } from "@/lib/firebase/admin";
 
 export interface ChatMessage {
   role: "user" | "assistant";
@@ -10,12 +9,19 @@ export interface ChatMessage {
   timestamps?: Array<{ seconds: number; description: string }>;
 }
 
+async function requireVideoOwner(idToken: string, videoId: string) {
+  const user = await requireUser(idToken);
+  const db = getAdminDb();
+  const video = await db.collection("videos").doc(videoId).get();
+  if (!video.exists || video.data()?.user_id !== user.uid) {
+    throw new Error("Video not found.");
+  }
+  return db;
+}
+
 export async function getChatHistory(input: { idToken: string; videoId: string }) {
   try {
-    await requireUser(input.idToken);
-    
-    // Automatically uses the initialized Firebase Admin app
-    const db = getFirestore(); 
+    const db = await requireVideoOwner(input.idToken, input.videoId);
     const docSnap = await db.collection("video_chats").doc(input.videoId).get();
     
     if (docSnap.exists) {
@@ -30,8 +36,7 @@ export async function getChatHistory(input: { idToken: string; videoId: string }
 
 export async function saveChatHistory(input: { idToken: string; videoId: string; messages: ChatMessage[] }) {
   try {
-    await requireUser(input.idToken);
-    const db = getFirestore();
+    const db = await requireVideoOwner(input.idToken, input.videoId);
     
     await db.collection("video_chats").doc(input.videoId).set({
       messages: input.messages,
@@ -46,8 +51,7 @@ export async function saveChatHistory(input: { idToken: string; videoId: string;
 
 export async function clearChatHistory(input: { idToken: string; videoId: string }) {
   try {
-    await requireUser(input.idToken);
-    const db = getFirestore();
+    const db = await requireVideoOwner(input.idToken, input.videoId);
     await db.collection("video_chats").doc(input.videoId).delete();
     return { ok: true };
   } catch {

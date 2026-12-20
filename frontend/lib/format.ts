@@ -14,7 +14,7 @@ export function formatBytes(bytes: number, decimals = 1): string {
 
 /** Seconds → "31:07" or "1:02:11". */
 export function formatDuration(seconds: number): string {
-  if (!seconds) return "—";
+  if (!Number.isFinite(seconds) || seconds < 0) return "—";
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor((seconds % 3600) / 60);
   const secs = Math.floor(seconds % 60);

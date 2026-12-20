@@ -1,63 +1,167 @@
+<div align="center">
+
 # EstateVision
 
-Upload estate CCTV footage, get a reviewed timeline of detections.
+**Explore and review estate CCTV recordings with an AI-assisted dashboard.**
 
-- `frontend/` — Next.js app: upload, dashboard, video detail, reports
-- `worker/` — FastAPI service: samples frames, runs detection, writes events
+[Live Demo](https://estatevision-indol.vercel.app) · [Report a Bug](https://github.com/lotusharper460-boop/estatevision/issues) · [Request a Feature](https://github.com/lotusharper460-boop/estatevision/issues)
 
-Data lives in **Firebase** (Firestore + Auth). Video files live in
-**Cloudflare R2**, addressed with the S3 API.
+![Next.js](https://img.shields.io/badge/Frontend-Next.js-black?logo=nextdotjs)
+![Firebase](https://img.shields.io/badge/Data-Firebase-FFCA28?logo=firebase&logoColor=black)
+![Cloudflare R2](https://img.shields.io/badge/Storage-Cloudflare%20R2-F38020?logo=cloudflare&logoColor=white)
+![Gemini](https://img.shields.io/badge/AI-Gemini-8E75B2?logo=googlegemini&logoColor=white)
 
-## How a video flows through
+</div>
 
-1. The browser asks `register-video` for a Firestore row and a presigned R2 URL.
-2. The browser PUTs the file straight to R2 — it never passes through the app.
-3. `start-processing` POSTs the video id to the worker with `X-Worker-Secret`.
-4. The worker downloads from R2, samples at 1 fps, detects, groups detections
-   into dwell-based events, and writes them to Firestore in ≤500-op batches.
-5. The dashboard, already subscribed to Firestore, updates live.
+---
 
-Both services therefore have to agree on `WORKER_SECRET`, `S3_BUCKET`,
-`AWS_ENDPOINT` and the R2 keys. `worker/scripts/sync_env.py` copies the shared
-values out of `frontend/.env.local` and reports any drift.
+## Table of Contents
 
-## Running it
+- [Overview](#overview)
+- [Architecture](#architecture)
+- [How a Video Flows Through](#how-a-video-flows-through)
+- [Getting Started](#getting-started)
+- [Configuration](#configuration)
+- [Mock Mode](#mock-mode)
+- [Testing and Verification](#testing-and-verification)
+- [Current Limitations](#current-limitations)
+- [Project Structure](#project-structure)
+- [Contributing](#contributing)
+- [License](#license)
+
+---
+
+## Overview
+
+EstateVision is a Next.js application for uploading and reviewing CCTV recordings. It combines video storage, an AI-generated audit summary, and dashboard views for videos and detection events.
+
+**Highlights**
+
+- **Direct uploads:** the browser uploads recordings to Cloudflare R2 using a presigned URL.
+- **AI-assisted review:** the server sends uploaded footage to Gemini for a summary and threat flag.
+- **Dashboard and reports:** browse video records and any available detection events.
+- **Mock mode:** explore the interface using sample data without configuring Firebase or R2.
+
+> AI output can be inaccurate and should be reviewed by a person. The current processing path does **not** generate the detection events displayed by the event timeline; see [Current Limitations](#current-limitations).
+
+## Architecture
+
+| Component | Technology | Responsibility |
+| --- | --- | --- |
+| `frontend/` | Next.js (port `3100`) | Interface and server actions for uploads, processing, and review |
+| Authentication and data | Firebase Auth and Firestore | User sessions, video records, chats, and events |
+| File storage | Cloudflare R2 (S3-compatible) | Recording uploads and playback |
+| AI analysis | Google Gemini | Video summaries, chat analysis, and live-frame analysis |
+
+There is no `worker/` service in this repository. Processing currently runs in a Next.js server action.
+
+## How a Video Flows Through
+
+```text
+Browser → register video in Firestore → request a presigned R2 upload URL
+Browser → upload the recording directly to R2
+Browser → start processing → server downloads the recording from R2
+Server  → upload footage to Gemini → save summary and threat flag in Firestore
+Browser → read video details and any available event records
+```
+
+The initial browser upload goes directly to R2; the application server subsequently downloads the video for analysis. Video details are polled while a recording is queued or processing.
+
+## Getting Started
+
+### Prerequisites
+
+- Node.js 20.9 or newer and npm
+- For real uploads and analysis: a Firebase project with Auth and Firestore, an R2 bucket, and a Gemini API key
+
+For a local UI preview without those services, use [Mock Mode](#mock-mode).
+
+### Start the app
 
 ```bash
-# worker  (port 8100)
-cd worker
-python -m venv venv && venv/Scripts/activate    # source venv/bin/activate on macOS/Linux
-pip install -r requirements.txt
-python scripts/sync_env.py
-uvicorn main:app --reload --port 8100
-
-# frontend  (port 3100)
 cd frontend
 npm install
 npm run dev
 ```
 
-`NEXT_PUBLIC_USE_MOCKS=true` in `frontend/.env.local` runs the UI off
-`lib/mocks/events.mock.json`, with no Firebase or R2 needed.
+Open [http://localhost:3100](http://localhost:3100). For a service-free preview, create `frontend/.env.local` with `NEXT_PUBLIC_USE_MOCKS=true` before starting the app.
 
-## Verifying
+> **Install note:** `npm ci` currently fails with the checked-in lockfile because some dependency entries are inconsistent. `npm install` can update the lockfile; review any resulting changes before committing.
+
+## Configuration
+
+Create `frontend/.env.local` for local development. Restart the development server after changing environment variables.
+
+| Variable | Purpose |
+| --- | --- |
+| `NEXT_PUBLIC_USE_MOCKS` | Set to `true` for sample data and simulated uploads |
+| `NEXT_PUBLIC_FIREBASE_API_KEY`, `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN`, `NEXT_PUBLIC_FIREBASE_PROJECT_ID` | Firebase client configuration |
+| `NEXT_PUBLIC_FIREBASE_APP_ID`, `NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID`, `NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET` | Additional Firebase web app configuration |
+| `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY` | Firebase Admin service-account credentials for server actions |
+| `S3_BUCKET`, `AWS_ENDPOINT`, `AWS_REGION` | R2 bucket and S3-compatible endpoint configuration |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | R2 credentials used by the AWS SDK's default credential provider |
+| `GEMINI_API_KEY` or `GEMINI_API_KEY_1` | Gemini API key for AI analysis |
+| `GEMINI_API_KEY_2` | Optional fallback Gemini API key |
+
+Enable Google sign-in in Firebase Auth and add the app's origin to Firebase's authorized domains. Configure the R2 bucket's CORS policy to allow browser uploads from the frontend origin. The repository includes `firestore.rules` and `firestore.indexes.json`; review and deploy them to the intended Firebase project as appropriate. Firebase Admin private-key newlines may be represented as `\n` in the environment value.
+
+> Never commit `.env` files, service-account keys, or other secrets. `NEXT_PUBLIC_` values are exposed to the browser; keep server credentials in non-public variables. Review the security rules before deploying with real data.
+
+## Mock Mode
+
+In `frontend/.env.local`:
 
 ```bash
-cd worker
-python scripts/verify.py              # one pass
-python scripts/verify.py --loop 30    # re-run every 30s while you work
-python scripts/verify.py --quick      # skip the slow typecheck
+NEXT_PUBLIC_USE_MOCKS=true
 ```
 
-It checks, in order: no Supabase references remain, the two `.env` files agree,
-the worker imports the Firestore writer, unit tests, `/health`, live endpoint
-auth (401 on a bad secret, 404 on an unknown video), frontend tests, and
-`tsc --noEmit`. Exit code is 0 only when everything passes.
+Dashboard data comes from `frontend/lib/mocks/events.mock.json`. Uploads are simulated and do not store or analyze a recording; newly simulated uploads are not added to the fixture. Live analysis returns a demo message rather than calling Gemini. With no Firebase configuration, the app uses a mock user. Mock mode is for demonstration, not production authentication or data storage.
 
-Checks against a running worker report `SKIP` when nothing is listening, so the
-loop is still useful before you start the services.
+## Testing and Verification
+
+From `frontend/`:
 
 ```bash
-cd worker    && python -m pytest      # worker tests alone
-cd frontend  && npm test              # frontend tests alone
+npm test             # Vitest suite
+npm run typecheck    # TypeScript checks
+npm run lint         # ESLint
 ```
+
+The test suite includes formatting, mock fixture, and server-action authorization tests. These do not replace end-to-end checks against configured Firebase, R2, and Gemini services. The repository currently has lint findings; run the command above to see the current results.
+
+## Current Limitations
+
+- The upload processing action saves an AI summary and threat flag, but does not write detection events. The timeline and reports can show existing event records or mock fixture data; an automated event-generation pipeline is not included.
+- The live operations screen uses bundled sample video, not a connected camera.
+- Deleting a video record does not currently delete its R2 object or chat history.
+- Firestore write rules, upload controls, rate limits, and processing reliability need further hardening before use with sensitive footage or in production.
+- Video analysis sends footage to Gemini. Evaluate privacy, consent, retention, and applicable policies before using real recordings.
+
+## Project Structure
+
+```text
+estatevision/
+├── frontend/
+│   ├── app/                  # Next.js pages and server actions
+│   ├── components/           # UI components
+│   ├── lib/                  # Data access, Firebase, Gemini, stores, tests, fixtures
+│   └── public/               # Static assets and sample video
+├── firestore.rules           # Firestore security rules
+└── firestore.indexes.json    # Firestore composite indexes
+```
+
+## Contributing
+
+Contributions are welcome. Open an issue to discuss larger changes, then submit a pull request with a clear description and relevant tests. Before submitting, run the tests, typecheck, and lint commands above, and note any existing failures.
+
+## License
+
+No license has been specified in this repository. Contact the repository owner about permissions before reusing the code.
+
+---
+
+<div align="center">
+
+Built by [lotusharper460-boop](https://github.com/lotusharper460-boop)
+
+</div>

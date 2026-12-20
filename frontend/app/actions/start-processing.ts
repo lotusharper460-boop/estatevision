@@ -15,6 +15,7 @@ export async function startProcessing(input: {
   videoId: string;
 }) {
   let tempFilePath = "";
+  let authorizedVideo = false;
 
   try {
     if (USE_MOCKS) return { ok: true };
@@ -26,6 +27,10 @@ export async function startProcessing(input: {
 
     if (!videoSnap.exists) return { ok: false, message: "Video not found." };
     const videoData = videoSnap.data();
+    if (videoData?.user_id !== user.uid) {
+      return { ok: false, message: "Video not found." };
+    }
+    authorizedVideo = true;
 
     // 1. Get the video from storage
     const playback = await getPlaybackUrl({
@@ -108,13 +113,13 @@ export async function startProcessing(input: {
 
         try {
           const parsed = JSON.parse(aiResponse.text);
+          if (typeof parsed.summary_report !== "string" ||
+              !parsed.summary_report.trim() || typeof parsed.threat_detected !== "boolean") {
+            throw new Error("Invalid audit response");
+          }
           return {
-            summary_report: typeof parsed.summary_report === 'string' 
-              ? parsed.summary_report 
-              : "Audit completed. No significant events noted.",
-            threat_detected: typeof parsed.threat_detected === 'boolean' 
-              ? parsed.threat_detected 
-              : false
+            summary_report: parsed.summary_report,
+            threat_detected: parsed.threat_detected,
           };
         } catch (parseError) {
           console.error("Failed to parse Gemini response:", parseError);
@@ -140,11 +145,13 @@ export async function startProcessing(input: {
     console.error("Processing error:", error);
     
     try {
-      const db = getAdminDb();
-      await db.collection("videos").doc(input.videoId).update({
+      if (authorizedVideo) {
+        const db = getAdminDb();
+        await db.collection("videos").doc(input.videoId).update({
         status: "failed",
-        error_message: error instanceof Error ? error.message : "AI processing failed.",
-      });
+          error_message: error instanceof Error ? error.message : "AI processing failed.",
+        });
+      }
     } catch (updateError) {
       console.error("Failed to update error status:", updateError);
     }
